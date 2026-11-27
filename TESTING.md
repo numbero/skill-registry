@@ -6,7 +6,7 @@
 npm test
 ```
 
-先编译 TypeScript，再使用 Node.js 内置测试运行器验证 Target 技能选择、路径继承和实际 CLI 行为。
+先编译 TypeScript，再使用 Node.js 内置测试运行器验证 Target 技能选择、持久启停、路径继承和实际 CLI 行为。
 测试使用临时目录及隔离的家目录配置，不会修改本机 registry 或部署目录。
 
 ## 快速测试
@@ -308,3 +308,5 @@ status                            # 显示完整状态
 - 项目: `/Users/numbero/Documents/Project/personal-project/skill-router_cc`
 - 全局配置: `~/.skill-registry/`
 - 测试项目: `/tmp/test-sr-demo/`
+
+目标启停由插件或手动注释完成；CLI 不提供 enable/disable 命令或公开启停 API。回归需验证旧命令失败且不写配置、帮助不列出命令，以及注释目标不被自动发现或默认兜底重新启用。

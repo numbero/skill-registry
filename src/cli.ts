@@ -13,6 +13,7 @@ import { registerTargetCommand } from './commands/target';
 import { registerStatusCommand } from './commands/status';
 import { registerGlobalCommand } from './commands/global';
 import * as projectCore from './core/project';
+import { requireProjectContext } from './lib/context';
 
 const program = new Command();
 
@@ -37,7 +38,16 @@ program
     try {
       console.log(chalk.blue('\nPulling skills to targets...\n'));
 
-      const result = await projectCore.pullProjectSkills();
+      const projectDir = requireProjectContext(false);
+      const result = await projectCore.pullProjectSkills(projectDir);
+
+      if (result.disabled.length > 0) {
+        console.log(chalk.yellow(`Disabled targets (not pulled): ${result.disabled.join(', ')}`));
+        console.log();
+      }
+      if (result.targets.length === 0) {
+        console.log(chalk.gray('No enabled targets. Nothing to pull.\n'));
+      }
 
       // Display auto-detected targets
       if (result.detected.length > 0) {
@@ -85,16 +95,19 @@ program
     try {
       console.log(chalk.blue('\nProject Configuration:\n'));
 
-      const { config, targets, detected } = await projectCore.getProjectInfo();
+      const projectDir = requireProjectContext(false);
+      const { config, targets, disabled, detected } = await projectCore.getProjectInfo(projectDir);
+      const listedTargets = { ...targets, ...disabled };
 
       // Display targets
       console.log(chalk.cyan('Targets:'));
-      if (Object.keys(targets).length === 0) {
+      if (Object.keys(listedTargets).length === 0) {
         console.log(chalk.gray('  (none)'));
       } else {
-        for (const [name, targetConfig] of Object.entries(targets)) {
+        for (const [name, targetConfig] of Object.entries(listedTargets)) {
           const autoMarker = detected.includes(name) ? chalk.magenta(' (auto-detected)') : '';
-          console.log(chalk.gray(`  • ${name} → ${targetConfig.path}`) + autoMarker);
+          const state = Object.prototype.hasOwnProperty.call(disabled, name) ? chalk.yellow(' (disabled)') : chalk.green(' (enabled)');
+          console.log(chalk.gray(`  • ${name} → ${targetConfig.path || '(no path)'}`) + state + autoMarker);
           const source = targetConfig.skills === undefined ? 'project defaults' : 'target override';
           const skills = targetConfig.skills ?? config.skills;
           console.log(chalk.gray(`    Skills (${source}): ${skills.join(', ') || '(none)'}`));

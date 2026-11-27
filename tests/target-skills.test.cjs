@@ -5,8 +5,10 @@ const os = require('node:os');
 const path = require('node:path');
 const fs = require('fs-extra');
 const yaml = require('js-yaml');
+const { ProjectDocument } = require('../dist/lib/project-yaml');
 const {
   getDefaultGlobalConfig,
+  getProjectTargets,
   getProjectTargetDetails,
   loadGlobalConfig,
   loadProjectConfig,
@@ -16,6 +18,7 @@ const {
 const { getSkillPath } = require('../dist/lib/storage');
 const {
   pullProjectSkills,
+  getProjectInfo,
   addProjectTargetSkills,
   removeProjectTargetSkills,
   clearProjectTargetSkills
@@ -51,6 +54,14 @@ async function project(config, markers = []) {
   await saveProjectConfig(config, dir);
   for (const marker of markers) await fs.ensureDir(path.join(dir, marker));
   return dir;
+}
+
+// Simulate the plugin's YAML edits; the CLI has no target enable/disable mutation API.
+async function writeTargetFixture(name, enabled, dir) {
+  const file = path.join(dir, '.skill-registry/config.yaml');
+  const doc = new ProjectDocument(await fs.readFile(file, 'utf8'));
+  doc.setTarget(name, doc.target(name) || {}, { enabled });
+  await fs.writeFile(file, doc.toString());
 }
 
 async function assertLink(projectDir, relativePath, skill) {
@@ -348,4 +359,253 @@ test('target skill mutations resolve the workspace from a nested directory', asy
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual((await loadProjectConfig(dir)).targets.codex.skills, ['codex-only']);
   assert.equal(await fs.pathExists(path.join(nested, '.skill-registry/config.yaml')), false);
+});
+
+test('an uncommented sparse target inherits its preset path without requiring a marker', async () => {
+  const dir = await project({ skills: ['shared'] });
+  await writeTargetFixture('codex', true, dir);
+  assert.deepEqual(await loadProjectConfig(dir), {
+    skills: ['shared'], targets: { codex: {} }
+  });
+  assert.deepEqual(await loadGlobalConfig(), getDefaultGlobalConfig());
+  assert.equal(await fs.pathExists(path.join(dir, '.codex')), false);
+  const result = await pullProjectSkills(dir);
+  assert.deepEqual(result.targets, ['codex']);
+  assert.deepEqual(result.pulled, ['shared → codex']);
+  await assertLink(dir, '.codex/skills', 'shared');
+});
+
+test('a commented target suppresses autodetection while other targets still pull', async () => {
+  const dir = await project({ skills: ['shared'] }, ['.codex', '.cursor']);
+  await writeTargetFixture('codex', false, dir);
+  assert.equal((await loadProjectConfig(dir)).targets.codex, undefined);
+  assert.match(await fs.readFile(path.join(dir, '.skill-registry/config.yaml'), 'utf8'), /# codex: \{\}/);
+  const result = await pullProjectSkills(dir);
+  assert.deepEqual(result.targets, ['cursor']);
+  assert.deepEqual(result.detected, ['cursor']);
+  assert.deepEqual(result.disabled, ['codex']);
+  await assertLink(dir, '.cursor/rules', 'shared');
+  assert.equal(await fs.pathExists(path.join(dir, '.codex/skills')), false);
+});
+
+test('commenting the last detected target never activates a fallback target', async () => {
+  const dir = await project({ skills: ['shared'] }, ['.codex']);
+  await writeTargetFixture('codex', false, dir);
+  const globalConfig = await loadGlobalConfig();
+  globalConfig.settings.default_target = 'cursor';
+  await saveGlobalConfig(globalConfig);
+  const result = await pullProjectSkills(dir);
+  assert.deepEqual(result.targets, []);
+  assert.deepEqual(result.pulled, []);
+  assert.deepEqual(result.disabled, ['codex']);
+  const output = cli(dir, 'pull');
+  assert.equal(output.status, 0, output.stderr);
+  assert.match(output.stdout, /No enabled targets\. Nothing to pull/);
+  assert.equal(await fs.pathExists(path.join(dir, '.claude')), false);
+  assert.equal(await fs.pathExists(path.join(dir, '.cursor')), false);
+  assert.equal(await fs.pathExists(path.join(dir, '.codex/skills')), false);
+});
+
+test('a commented default target is excluded before its marker directory exists', async () => {
+  const dir = await project({ skills: ['shared'] });
+  await writeTargetFixture('claude-code', false, dir);
+  const { targets, disabled } = await getProjectTargetDetails(dir);
+  assert.deepEqual(targets, {});
+  assert.equal(disabled['claude-code'].path, '.claude/skills');
+  assert.deepEqual((await pullProjectSkills(dir)).pulled, []);
+  assert.equal(await fs.pathExists(path.join(dir, '.claude')), false);
+});
+
+test('commented metadata is preserved and CLI skill edits never uncomment the target', async () => {
+  const dir = await project({ skills: ['shared'], targets: { codex: {
+    path: '.custom/skills', description: 'My Codex', skills: ['codex-only']
+  } } });
+  await pullProjectSkills(dir);
+  await writeTargetFixture('codex', false, dir);
+  assert.deepEqual((await getProjectTargetDetails(dir)).disabled.codex, {
+    path: '.custom/skills', description: 'My Codex', skills: ['codex-only']
+  });
+  await addProjectTargetSkills('codex', ['review'], dir);
+  await removeProjectTargetSkills('codex', ['codex-only'], dir);
+  assert.deepEqual((await getProjectTargetDetails(dir)).disabled.codex.skills, ['review']);
+  await clearProjectTargetSkills('codex', dir);
+  assert.deepEqual((await getProjectTargetDetails(dir)).disabled.codex, {
+    path: '.custom/skills', description: 'My Codex'
+  });
+  assert.deepEqual((await pullProjectSkills(dir)).pulled, []);
+  await assertLink(dir, '.custom/skills', 'codex-only');
+  await writeTargetFixture('codex', true, dir);
+  assert.deepEqual((await pullProjectSkills(dir)).pulled, ['shared → codex']);
+  await assertLink(dir, '.custom/skills', 'shared');
+  await assertLink(dir, '.custom/skills', 'codex-only');
+});
+
+test('commented orphan targets remain readable and active targets still require paths', async () => {
+  const dir = await project({ skills: ['shared'], targets: { orphan: {} } });
+  await writeTargetFixture('orphan', false, dir);
+  assert.deepEqual((await pullProjectSkills(dir)).disabled, ['orphan']);
+  const configPath = path.join(dir, '.skill-registry/config.yaml');
+  const original = await fs.readFile(configPath, 'utf8');
+  assert.equal(await fs.readFile(configPath, 'utf8'), original);
+  const output = cli(dir, 'target', 'list');
+  assert.equal(output.status, 0, output.stderr);
+  assert.match(output.stdout, /orphan.*\(no path\).*\(disabled\)/);
+
+  const invalidOverrideDir = await project({ skills: ['shared'], targets: {
+    codex: { path: null }
+  } });
+  await writeTargetFixture('codex', true, invalidOverrideDir);
+  await assert.rejects(pullProjectSkills(invalidOverrideDir), /Target 'codex' has no path/);
+  await writeTargetFixture('codex', false, invalidOverrideDir);
+  assert.equal((await getProjectTargetDetails(invalidOverrideDir)).disabled.codex.path, null);
+});
+
+test('YAML enable and enabled fields have no state, validation or migration semantics', async () => {
+  for (const field of ['enable', 'enabled']) {
+    for (const value of [false, true, null, 'false', 0, [], {}]) {
+      const dir = await project({ skills: ['shared'], targets: { codex: {} } });
+      const file = path.join(dir, '.skill-registry/config.yaml');
+      const data = { skills: ['shared'], targets: { codex: { [field]: value } } };
+      await fs.writeFile(file, yaml.dump(data));
+      const result = await pullProjectSkills(dir);
+      assert.deepEqual(result.targets, ['codex']);
+      assert.deepEqual(result.disabled, []);
+      assert.deepEqual((await loadProjectConfig(dir)).targets.codex[field], value);
+      await saveProjectConfig(await loadProjectConfig(dir), dir);
+      const saved = await fs.readFile(file, 'utf8');
+      assert.deepEqual(yaml.load(saved), data);
+      assert.doesNotMatch(saved, /# codex:/);
+    }
+  }
+});
+
+test('view commands display disabled targets while updates select only enabled targets', async () => {
+  const dir = await project({ skills: ['shared'], targets: {
+    codex: { skills: ['codex-only'] }, cursor: {}
+  } });
+  await writeTargetFixture('codex', false, dir);
+  const info = await getProjectInfo(dir);
+  assert.deepEqual(Object.keys(info.targets), ['cursor']);
+  assert.deepEqual(Object.keys(info.disabled), ['codex']);
+  assert.deepEqual(Object.keys(await getProjectTargets(dir)), ['cursor']);
+  for (const args of [['show'], ['status'], ['target', 'list']]) {
+    const output = cli(dir, ...args);
+    assert.equal(output.status, 0, output.stderr);
+    assert.match(output.stdout, /codex.*\(disabled\)/);
+    assert.match(output.stdout, /cursor.*\(enabled\)/);
+    assert.match(output.stdout, /Skills \(target override\): codex-only/);
+  }
+  const update = cli(dir, 'skill', 'update');
+  assert.equal(update.status, 0, update.stderr);
+  assert.match(update.stdout, /0 updated, 1 skipped, 0 failed/);
+  assert.doesNotMatch(update.stdout, /codex-only/);
+});
+
+test('target enable and disable commands and the corresponding public API are removed', async () => {
+  const dir = await project({ skills: ['shared'], targets: { codex: { skills: ['codex-only'] } } });
+  const nested = path.join(dir, 'nested'); await fs.ensureDir(nested);
+  const file = path.join(dir, '.skill-registry/config.yaml'), original = await fs.readFile(file, 'utf8');
+  for (const cwd of [dir, nested]) {
+    for (const args of [
+      ['enable', 'codex'], ['disable', 'codex'], ['enable'], ['disable'],
+      ['enable', 'unknown'], ['disable', 'unknown'], ['disable', 'codex', '-g']
+    ]) {
+      const output = cli(cwd, 'target', ...args);
+      assert.equal(output.status, 1, JSON.stringify(args));
+      assert.equal(await fs.readFile(file, 'utf8'), original);
+    }
+  }
+  const help = cli(dir, 'target', '--help');
+  assert.equal(help.status, 0, help.stderr);
+  assert.doesNotMatch(help.stdout, /^\s+(?:enable|disable)\b/m);
+  assert.equal(Object.hasOwn(require('../dist/core/project'), 'setProjectTargetEnabled'), false);
+  assert.equal(Object.hasOwn(require('../dist/index'), 'setProjectTargetEnabled'), false);
+});
+
+test('read-only CLI commands leave comment-retained state and notes untouched', async () => {
+  const dir = await project({ skills: ['shared'] });
+  await writeTargetFixture('codex', false, dir);
+  const file = path.join(dir, '.skill-registry/config.yaml');
+  await fs.appendFile(file, '# Keep this user note\n');
+  const original = await fs.readFile(file, 'utf8');
+  for (const args of [['show'], ['status'], ['target', 'list'], ['pull']]) {
+    const output = cli(dir, ...args);
+    assert.equal(output.status, 0, output.stderr);
+    assert.match(output.stdout, args[0] === 'pull' ? /No enabled targets/ : /codex.*\(disabled\)/);
+    assert.equal(await fs.readFile(file, 'utf8'), original);
+  }
+});
+
+
+test('ordinary commented targets suppress detection and preserve nested comment state across CLI writes', async () => {
+  const dir = await project({ skills: ['shared'] }, ['.codex']);
+  const file = path.join(dir, '.skill-registry/config.yaml');
+  await fs.writeFile(file, `# Personal workspace
+skills: [shared]
+targets: {}
+  # codex:
+  #   path: .custom/skills # Keep path note
+  #   custom_key: untouched
+  #   # skills:
+  #   #   - review
+  #   #   # - codex-only
+`);
+  assert.deepEqual((await pullProjectSkills(dir)).targets, []);
+  const config = await loadProjectConfig(dir); config.skills.push('review');
+  await saveProjectConfig(config, dir);
+  let doc = new ProjectDocument(await fs.readFile(file, 'utf8'));
+  assert.equal(doc.states.codex.enabled, false);
+  assert.equal(doc.states.codex.custom, false);
+  assert.deepEqual(doc.states.codex.members, [{ id: 'review', enabled: true }, { id: 'codex-only', enabled: false }]);
+  await writeTargetFixture('codex', true, dir);
+  doc = new ProjectDocument(await fs.readFile(file, 'utf8'));
+  assert.equal(doc.states.codex.custom, false);
+  assert.equal(doc.target('codex').custom_key, 'untouched');
+  assert.match(doc.original, /Personal workspace/);
+  assert.match(doc.original, /Keep path note/);
+  assert.doesNotMatch(doc.original, /enabled:/);
+  assert.deepEqual((await getProjectTargets(dir)).codex.skills, undefined);
+});
+
+test('all custom members disabled stay an explicit empty list and restore without fallback', async () => {
+  const dir = await project({ skills: ['shared'] });
+  const file = path.join(dir, '.skill-registry/config.yaml');
+  await fs.writeFile(file, 'skills: [shared]\ntargets:\n  codex:\n    skills: []\n      # - review\n      # - codex-only\n');
+  assert.deepEqual((await pullProjectSkills(dir)).pulled, []);
+  await writeTargetFixture('codex', false, dir);
+  await writeTargetFixture('codex', true, dir);
+  assert.deepEqual((await loadProjectConfig(dir)).targets.codex.skills, []);
+  const doc = new ProjectDocument(await fs.readFile(file, 'utf8'));
+  assert.deepEqual(doc.states.codex.members.map(m => m.enabled), [false, false]);
+  assert.deepEqual((await pullProjectSkills(dir)).pulled, []);
+});
+
+test('ambiguous commented blocks are rejected rather than silently restored', () => {
+  assert.throws(() => new ProjectDocument('skills: []\ntargets:\n  codex: {}\n  # codex: {}\n'), /Ambiguous/);
+});
+
+test('commented targets containing only a paused list can be restored and removed', async () => {
+  const dir = await project({ skills: ['shared'] });
+  const file = path.join(dir, '.skill-registry/config.yaml');
+  await fs.writeFile(file, 'skills: [shared]\ntargets: {}\n  # codex:\n  #   # skills:\n  #   #   - review\n  #   #   # - codex-only\n');
+  assert.deepEqual((await pullProjectSkills(dir)).disabled, ['codex']);
+  await writeTargetFixture('codex', true, dir);
+  const doc = new ProjectDocument(await fs.readFile(file, 'utf8'));
+  assert.equal(doc.states.codex.custom, false);
+  assert.deepEqual(doc.states.codex.members.map(m => m.enabled), [true, false]);
+  await writeTargetFixture('codex', false, dir);
+  assert.equal(cli(dir, 'target', 'add', 'codex').status, 1);
+  assert.equal(cli(dir, 'target', 'remove', 'codex').status, 0);
+  assert.equal(new ProjectDocument(await fs.readFile(file, 'utf8')).states.codex, undefined);
+});
+
+test('CLI clear is harmless for a paused list and the first add starts a new independent list', async () => {
+  const dir = await project({ skills: ['shared'] });
+  const file = path.join(dir, '.skill-registry/config.yaml');
+  const raw = 'skills: [shared]\ntargets:\n  codex: {}\n    # skills:\n    #   - review\n    #   # - codex-only\n';
+  await fs.writeFile(file, raw);
+  await clearProjectTargetSkills('codex', dir);
+  assert.equal(await fs.readFile(file, 'utf8'), raw);
+  await addProjectTargetSkills('codex', ['codex-only'], dir);
+  assert.deepEqual((await loadProjectConfig(dir)).targets.codex.skills, ['codex-only']);
 });

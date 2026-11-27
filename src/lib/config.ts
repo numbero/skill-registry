@@ -6,9 +6,10 @@ import path from 'path';
 import fs from 'fs-extra';
 import yaml from 'js-yaml';
 import os from 'os';
-import { GlobalConfig, ProjectConfig, ResolvedTargetConfig } from '../types';
+import { GlobalConfig, ProjectConfig, ProjectTargetConfig, ResolvedTargetConfig } from '../types';
 import { clearSkillsPathCache } from './storage';
 import { detectTargets } from './detect';
+import { ProjectDocument } from './project-yaml';
 
 export function getGlobalConfigPath(): string {
   return path.join(os.homedir(), '.skill-registry', 'global.yaml');
@@ -121,7 +122,7 @@ export function isProjectDir(dir: string): boolean {
   return fs.existsSync(configPath);
 }
 
-function validateProjectTargetSkills(config: ProjectConfig): void {
+function validateProjectTargets(config: ProjectConfig): void {
   for (const [name, target] of Object.entries(config.targets || {})) {
     if (target?.skills === undefined) {
       continue;
@@ -146,9 +147,9 @@ export async function loadProjectConfig(projectDir?: string): Promise<ProjectCon
   }
 
   const content = await fs.readFile(configPath, 'utf-8');
-  const config = yaml.load(content) as ProjectConfig;
+  const config = new ProjectDocument(content).active() as ProjectConfig;
 
-  validateProjectTargetSkills(config);
+  validateProjectTargets(config);
 
   return config;
 }
@@ -157,20 +158,18 @@ export async function loadProjectConfig(projectDir?: string): Promise<ProjectCon
  * Save project config
  */
 export async function saveProjectConfig(config: ProjectConfig, projectDir?: string): Promise<void> {
-  validateProjectTargetSkills(config);
+  validateProjectTargets(config);
 
   const configPath = getProjectConfigPath(projectDir);
 
   // Ensure directory exists
   await fs.ensureDir(path.dirname(configPath));
 
-  // Write config
-  const content = yaml.dump(config, {
-    indent: 2,
-    lineWidth: -1
-  });
-
-  await fs.writeFile(configPath, content);
+  const exists = await fs.pathExists(configPath);
+  const original = exists ? await fs.readFile(configPath, 'utf8') : yaml.dump(config, { indent: 2, lineWidth: -1 });
+  const document = new ProjectDocument(original);
+  if (exists) document.update(config);
+  await fs.writeFile(configPath, document.toString());
 }
 
 /**
@@ -199,9 +198,11 @@ export async function initProjectConfig(projectDir?: string): Promise<void> {
  * 1. Explicit targets from project config.yaml (override preset fields)
  * 2. Auto-detected global preset targets (marker dirs present in project root)
  * 3. Fallback to global default_target when the union is empty
+ * 4. Skip commented target blocks (including detected presets), without a second fallback
  */
 export async function getProjectTargetDetails(projectDir?: string): Promise<{
   targets: Record<string, ResolvedTargetConfig>;
+  disabled: Record<string, ProjectTargetConfig>;
   detected: string[];
 }> {
   // Load global config
@@ -211,40 +212,54 @@ export async function getProjectTargetDetails(projectDir?: string): Promise<{
   const baseDir = projectDir || process.cwd();
   if (!isProjectDir(baseDir)) {
     // Not a project, return empty
-    return { targets: {}, detected: [] };
+    return { targets: {}, disabled: {}, detected: [] };
   }
 
   // Load project config
   const projectConfig = await loadProjectConfig(projectDir);
   const explicit = projectConfig.targets || {};
+  const raw = await fs.readFile(getProjectConfigPath(projectDir), 'utf8');
+  const document = new ProjectDocument(raw);
+  const disabled: Record<string, ProjectTargetConfig> = {};
+  for (const [name, state] of Object.entries(document.states)) {
+    if (!state.enabled) {
+      const target: Record<string, any> = { ...globalConfig.defaults.targets[name], ...document.target(name) };
+      if (!state.custom) delete target.skills;
+      else target.skills = state.members.filter(m => m.enabled).map(m => m.id);
+      disabled[name] = target;
+    }
+  }
 
   // Auto-detect matching global preset targets
   const detectedConfigs = detectTargets(baseDir, globalConfig.defaults.targets);
 
   // Explicit targets inherit preset fields even when the preset was not detected.
-  const targets: Record<string, ResolvedTargetConfig> = { ...detectedConfigs };
+  const candidates: Record<string, ProjectTargetConfig> = { ...detectedConfigs };
   for (const [name, override] of Object.entries(explicit)) {
-    const target = { ...globalConfig.defaults.targets[name], ...override };
-    if (typeof target.path !== 'string' || target.path.trim().length === 0) {
-      throw new Error(`Target '${name}' has no path. Set targets.${name}.path or add a global preset.`);
-    }
-    targets[name] = { ...target, path: target.path };
+    candidates[name] = { ...globalConfig.defaults.targets[name], ...override };
   }
-  const detected = Object.keys(detectedConfigs).filter(name => !explicit[name]);
 
-  if (Object.keys(targets).length === 0) {
+  if (Object.keys(candidates).length === 0 && Object.keys(disabled).length === 0) {
     // Nothing explicit and nothing detected: fall back to global default
     const defaultTargetName = globalConfig.settings.default_target;
     const defaultTarget = globalConfig.defaults.targets[defaultTargetName];
 
     if (defaultTarget) {
-      return { targets: { [defaultTargetName]: defaultTarget }, detected: [] };
+      candidates[defaultTargetName] = defaultTarget;
     }
-
-    return { targets: {}, detected: [] };
   }
 
-  return { targets, detected };
+  const targets: Record<string, ResolvedTargetConfig> = {};
+  for (const [name, target] of Object.entries(candidates)) {
+    if (disabled[name]) continue;
+    if (typeof target.path !== 'string' || target.path.trim().length === 0) {
+      throw new Error(`Target '${name}' has no path. Set targets.${name}.path or add a global preset.`);
+    }
+    targets[name] = { ...target, path: target.path };
+  }
+  const detected = Object.keys(detectedConfigs).filter(name => !explicit[name] && targets[name]);
+
+  return { targets, disabled, detected };
 }
 
 /**

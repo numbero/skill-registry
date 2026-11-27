@@ -7,7 +7,6 @@ import chalk from 'chalk';
 import * as targetCore from '../core/target';
 import * as projectCore from '../core/project';
 import { requireProjectContext } from '../lib/context';
-import { saveProjectConfig } from '../lib/config';
 
 export function registerTargetCommand(program: Command): void {
   const targetCommand = program
@@ -82,20 +81,22 @@ export function registerTargetCommand(program: Command): void {
 
         } else {
           // Project mode: list project targets
-          requireProjectContext(false);
+          const projectDir = requireProjectContext(false);
 
           console.log(chalk.blue('\nProject Targets:\n'));
 
-          const { config: projectConfig, targets, detected } = await projectCore.getProjectInfo();
+          const { config: projectConfig, targets, disabled, detected } = await projectCore.getProjectInfo(projectDir);
+          const listedTargets = { ...targets, ...disabled };
 
-          if (Object.keys(targets).length === 0) {
+          if (Object.keys(listedTargets).length === 0) {
             console.log(chalk.gray('  No targets configured.\n'));
             return;
           }
 
-          for (const [name, config] of Object.entries(targets)) {
+          for (const [name, config] of Object.entries(listedTargets)) {
             const autoMarker = detected.includes(name) ? chalk.magenta(' (auto-detected)') : '';
-            console.log(`  ${chalk.cyan(name.padEnd(20))}  ${config.path}${autoMarker}`);
+            const state = Object.prototype.hasOwnProperty.call(disabled, name) ? chalk.yellow(' (disabled)') : chalk.green(' (enabled)');
+            console.log(`  ${chalk.cyan(name.padEnd(20))}  ${config.path || '(no path)'}${state}${autoMarker}`);
             if (config.description) {
               console.log(chalk.gray(`  ${''.padEnd(20)}  ${config.description}`));
             }
@@ -190,15 +191,7 @@ export function registerTargetCommand(program: Command): void {
 
           console.log(chalk.blue(`\nRemoving target '${name}' from project...\n`));
 
-          // Remove from project config
-          const { config } = await projectCore.getProjectInfo();
-
-          if (!config.targets || !config.targets[name]) {
-            throw new Error(`Target '${name}' not found in project configuration.`);
-          }
-
-          delete config.targets[name];
-          await saveProjectConfig(config);
+          await projectCore.removeProjectTarget(name);
 
           console.log(chalk.green(`✓ Removed target '${name}' from project`));
           console.log();

@@ -258,7 +258,7 @@ skill-registry target codex clear   # 删除独立列表，恢复继承
 没有独立列表时执行 `remove` 会报错；技能已从 registry 注销时仍可从独立列表中移除。
 `clear` 不接受技能参数，只删除 Target 的 `skills` 字段，保留路径和描述等配置；重复执行不会改变配置。
 
-命令作用于项目中已显式配置、自动探测或兜底启用的 Target。
+技能列表命令作用于项目中已显式配置（包括已停用）、自动探测或兜底启用的 Target，编辑列表不会改变启用状态。
 未启用的预设可先通过 `target add <name>` 添加。
 `skill add/remove/list` 继续管理项目默认列表；查看每个 Target 的实际列表使用 `target list`、`show` 或 `status`。
 项目级 `skill update` 更新各 Target 实际选择的技能并集，包括 Target 专属技能。
@@ -266,6 +266,18 @@ skill-registry target codex clear   # 删除独立列表，恢复继承
 #### `targets`（可选）
 
 项目级 Targets 定义。
+
+目标启停由插件或手动注释 / 取消注释完整目标块完成，CLI 不提供启停命令或公开启停 API。主程序识别并保留注释目标，排除它们的自动探测和默认兜底；全部目标停用时拉取正常结束且不创建链接。
+
+```yaml
+targets: {}
+  # codex:
+  #   skills: [handoff]
+```
+
+目标块恢复时只移除外层注释，内部独立清单和单项技能的注释状态保留。
+目标配置没有 `enable` / `enabled` 启停字段；不读取、不校验、不迁移旧字段，启停只依据注释。
+`target list`、`show`、`status` 仍标注停用目标；`target remove` 只删除显式配置，停止后续拉取应在插件停用或注释该目标。
 
 | 字段 | 类型 | 必需 | 说明 |
 |------|------|------|------|
@@ -277,7 +289,7 @@ skill-registry target codex clear   # 删除独立列表，恢复继承
 **继承规则**：
 - 如果不指定 `path`，使用全局预定义
 - 如果指定 `path`，覆盖全局预定义
-- 如果全局不存在，必须指定 `path`
+- 启用的 Target 如果全局不存在，必须指定 `path`；停用记录可不含路径
 - 各字段独立继承；只覆盖 `skills` 或 `description` 时仍保留预设路径
 
 ---
@@ -308,8 +320,13 @@ skill-registry target codex clear   # 删除独立列表，恢复继承
     ↓
 并集为空时，使用全局 settings.default_target
     ↓
+排除注释目标；全部停用时不重新兜底
+    ↓
 每个 Target 使用自己的 skills；未配置时使用项目 skills
 ```
+
+全部停用时 `pull` 显示没有启用目标，成功结束且不写入任何目标目录。
+启停不会删除已有链接；重新启用会继续使用保留的路径与技能列表。
 
 ---
 

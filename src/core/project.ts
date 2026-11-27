@@ -4,7 +4,7 @@
 
 import path from 'path';
 import fs from 'fs-extra';
-import { ProjectConfig, ResolvedTargetConfig } from '../types';
+import { ProjectConfig, ProjectTargetConfig, ResolvedTargetConfig } from '../types';
 import {
   loadProjectConfig,
   saveProjectConfig,
@@ -14,6 +14,8 @@ import {
 import { loadGlobalConfig } from '../lib/config';
 import { getSkillPath, skillExists } from '../lib/storage';
 import { resolvePath } from '../lib/utils';
+import { getProjectConfigPath } from '../lib/config';
+import { ProjectDocument } from '../lib/project-yaml';
 
 /**
  * Initialize project
@@ -148,7 +150,7 @@ export async function addProjectTarget(
   }
 
   // Check if already exists
-  if (config.targets[targetName]) {
+  if (config.targets[targetName] || new ProjectDocument(await fs.readFile(getProjectConfigPath(projectDir), 'utf8')).states[targetName]) {
     throw new Error(`Target '${targetName}' already in project.`);
   }
 
@@ -159,18 +161,21 @@ export async function addProjectTarget(
   await saveProjectConfig(config, projectDir);
 }
 
-async function loadProjectWithTarget(
-  targetName: string,
-  projectDir?: string
-): Promise<ProjectConfig> {
-  const config = await loadProjectConfig(projectDir);
-  const { targets } = await getProjectTargetDetails(projectDir);
+/** Remove an explicit or comment-retained target, including its saved configuration. */
+export async function removeProjectTarget(name: string, projectDir?: string): Promise<void> {
+  const file = getProjectConfigPath(projectDir), doc = new ProjectDocument(await fs.readFile(file, 'utf8'));
+  if (!doc.target(name)) throw new Error(`Target '${name}' not found in project configuration.`);
+  doc.removeTarget(name);
+  await fs.writeFile(file, doc.toString());
+}
 
-  if (!targets[targetName]) {
-    throw new Error(`Target '${targetName}' not found in project. Add it with "skill-registry target add ${targetName}" first.`);
-  }
-
-  return config;
+async function loadProjectWithTarget(targetName: string, projectDir?: string): Promise<ProjectDocument> {
+  const { targets, disabled } = await getProjectTargetDetails(projectDir);
+  if (!targets[targetName] && !disabled[targetName]) throw new Error(`Target '${targetName}' not found in project. Add it with "skill-registry target add ${targetName}" first.`);
+  return new ProjectDocument(await fs.readFile(getProjectConfigPath(projectDir), 'utf8'));
+}
+async function saveTargetDocument(doc: ProjectDocument, projectDir?: string) {
+  await fs.writeFile(getProjectConfigPath(projectDir), doc.toString());
 }
 
 /**
@@ -185,21 +190,21 @@ export async function addProjectTargetSkills(
     throw new Error('Specify at least one skill to add.');
   }
 
-  const config = await loadProjectWithTarget(targetName, projectDir);
+  const document = await loadProjectWithTarget(targetName, projectDir);
   for (const skill of skills) {
     if (!skillExists(skill)) {
       throw new Error(`Skill '${skill}' not found in registry.`);
     }
   }
 
-  config.targets = config.targets || {};
-  const target = config.targets[targetName] || {};
-  config.targets[targetName] = {
-    ...target,
-    skills: [...new Set([...(target.skills ?? []), ...skills])]
-  };
-
-  await saveProjectConfig(config, projectDir);
+  const target = document.target(targetName) || {};
+  const members = document.states[targetName]?.custom ? [...document.states[targetName].members] : [];
+  for (const id of new Set(skills)) {
+    const member = members.find(m => m.id === id);
+    if (member) member.enabled = true; else members.push({ id, enabled: true });
+  }
+  document.setTarget(targetName, { ...target, skills: members.map(m => m.id) }, { custom: true, members });
+  await saveTargetDocument(document, projectDir);
 }
 
 /**
@@ -214,35 +219,25 @@ export async function removeProjectTargetSkills(
     throw new Error('Specify at least one skill to remove.');
   }
 
-  const config = await loadProjectWithTarget(targetName, projectDir);
-  const customSkills = config.targets?.[targetName]?.skills;
-  if (customSkills === undefined) {
-    throw new Error(`Target '${targetName}' has no custom skill list.`);
-  }
-
-  for (const skill of skills) {
-    if (!customSkills.includes(skill)) {
-      throw new Error(`Skill '${skill}' not in target '${targetName}' custom skill list.`);
-    }
-  }
-
-  const removed = new Set(skills);
-  config.targets![targetName].skills = customSkills.filter(skill => !removed.has(skill));
-  await saveProjectConfig(config, projectDir);
+  const document = await loadProjectWithTarget(targetName, projectDir);
+  const target = document.target(targetName) || {}, state = document.states[targetName];
+  if (!state?.custom) throw new Error(`Target '${targetName}' has no custom skill list.`);
+  for (const skill of skills) if (!state.members.some(m => m.id === skill)) throw new Error(`Skill '${skill}' not in target '${targetName}' custom skill list.`);
+  const members = state.members.filter(m => !skills.includes(m.id));
+  document.setTarget(targetName, { ...target, skills: members.map(m => m.id) }, { members });
+  await saveTargetDocument(document, projectDir);
 }
 
 /**
  * Remove only the custom skill list so the target inherits project skills again.
  */
 export async function clearProjectTargetSkills(targetName: string, projectDir?: string): Promise<void> {
-  const config = await loadProjectWithTarget(targetName, projectDir);
-  const target = config.targets?.[targetName];
-  if (target?.skills === undefined) {
-    return;
-  }
-
+  const document = await loadProjectWithTarget(targetName, projectDir);
+  const target = document.target(targetName);
+  if (!target || !document.states[targetName]?.custom) return;
   delete target.skills;
-  await saveProjectConfig(config, projectDir);
+  document.setTarget(targetName, target, { custom: false, members: [] });
+  await saveTargetDocument(document, projectDir);
 }
 
 /**
@@ -252,21 +247,25 @@ export async function pullProjectSkills(projectDir?: string): Promise<{
   pulled: string[];
   skipped: string[];
   detected: string[];
+  targets: string[];
+  disabled: string[];
 }> {
   // Load project config
   const config = await loadProjectConfig(projectDir);
 
   // Get project targets (explicit ∪ auto-detected)
-  const { targets, detected } = await getProjectTargetDetails(projectDir);
+  const { targets, disabled, detected } = await getProjectTargetDetails(projectDir);
 
-  if (Object.keys(targets).length === 0) {
+  if (Object.keys(targets).length === 0 && Object.keys(disabled).length === 0) {
     throw new Error('No targets configured for this project.');
   }
 
   const result = {
     pulled: [] as string[],
     skipped: [] as string[],
-    detected
+    detected,
+    targets: Object.keys(targets),
+    disabled: Object.keys(disabled)
   };
 
   // Select skills per target. An explicit empty list disables new pulls.
@@ -310,10 +309,11 @@ export async function pullProjectSkills(projectDir?: string): Promise<{
 export async function getProjectInfo(projectDir?: string): Promise<{
   config: ProjectConfig;
   targets: Record<string, ResolvedTargetConfig>;
+  disabled: Record<string, ProjectTargetConfig>;
   detected: string[];
 }> {
   const config = await loadProjectConfig(projectDir);
-  const { targets, detected } = await getProjectTargetDetails(projectDir);
+  const { targets, disabled, detected } = await getProjectTargetDetails(projectDir);
 
-  return { config, targets, detected };
+  return { config, targets, disabled, detected };
 }

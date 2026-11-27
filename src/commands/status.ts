@@ -24,16 +24,18 @@ export function registerStatusCommand(program: Command): void {
           console.log(chalk.gray(`  Directory: ${projectDir}`));
           console.log();
 
-          const { config, targets, detected } = await projectCore.getProjectInfo();
+          const { config, targets, disabled, detected } = await projectCore.getProjectInfo(projectDir);
+          const listedTargets = { ...targets, ...disabled };
 
           // Display targets
           console.log(chalk.cyan('Targets:'));
-          if (Object.keys(targets).length === 0) {
+          if (Object.keys(listedTargets).length === 0) {
             console.log(chalk.gray('  (none)'));
           } else {
-            for (const [name, targetConfig] of Object.entries(targets)) {
+            for (const [name, targetConfig] of Object.entries(listedTargets)) {
               const autoMarker = detected.includes(name) ? chalk.magenta(' (auto-detected)') : '';
-              console.log(chalk.gray(`  • ${name} → ${targetConfig.path}`) + autoMarker);
+              const state = Object.prototype.hasOwnProperty.call(disabled, name) ? chalk.yellow(' (disabled)') : chalk.green(' (enabled)');
+              console.log(chalk.gray(`  • ${name} → ${targetConfig.path || '(no path)'}`) + state + autoMarker);
               const source = targetConfig.skills === undefined ? 'project defaults' : 'target override';
               const skills = targetConfig.skills ?? config.skills;
               console.log(chalk.gray(`    Skills (${source}): ${skills.join(', ') || '(none)'}`));

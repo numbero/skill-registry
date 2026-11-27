@@ -22,6 +22,7 @@ Skill Registry 是一个专业的命令行工具，用于统一管理来自 Git 
 - ✅ Target 管理（全局预定义、自定义）
 - ✅ 项目管理（初始化、配置、拉取）
 - ✅ Target 独立 Skill 列表（覆盖项目默认列表）
+- ✅ 兼容插件通过注释管理工作区 Target
 - ✅ 单向增量拉取（只添加，不删除）
 - ✅ 自动 Git 检测
 - ✅ 全局配置管理
@@ -159,8 +160,9 @@ Skill 的部署目标，定义了同步路径。例如：
 | `qoder` | `.qoder/` |
 
 规则说明：
-- **并集语义**：最终 Target = 项目显式配置 ∪ 自动探测结果（同名时显式配置优先）
-- **兜底**：两者都为空时，回退到全局 `settings.default_target`
+- **并集语义**：候选 Target = 项目显式配置 ∪ 自动探测结果（同名时显式配置优先）
+- **兜底**：候选集本来为空时，回退到全局 `settings.default_target`
+- **启停**：最后跳过已注释的目标块；即使目录存在，也不参与拉取。全部停用后不会再次触发默认兜底
 - **例外**：`claude-code-home` 不参与自动探测，必须显式添加
 - **自定义标记**：全局 Target 可通过 `detect` 字段自定义标记
 
@@ -215,7 +217,7 @@ skill update -g [name]          # 更新全局 Skill(s)
 # 项目级（默认）
 target list                     # 列出项目 Targets
 target add <name>               # 添加 Target 到项目
-target remove <name>            # 从项目移除
+target remove <name>            # 删除项目显式配置，仍可能被自动探测；停止拉取请在插件中停用或注释目标
 target <name> add <skills...>    # 向 Target 独立列表添加一个或多个技能
 target <name> remove <skills...> # 从 Target 独立列表移除一个或多个技能
 target <name> clear              # 删除独立列表，恢复继承项目 Skills
@@ -438,7 +440,7 @@ targets:
 - `skill add/remove/list` 管理项目默认列表；`target list`、`show`、`status` 显示各 Target 的实际拉取列表。
 - 项目级 `skill update` 更新各 Target 实际选择的技能并集，包括仅出现在独立列表中的技能。
 
-也可以通过命令设置已启用的 Target（技能需已注册到全局 registry）：
+也可以通过命令设置工作区 Target 的技能列表，包括已停用的 Target（技能需已注册到全局 registry）：
 
 ```bash
 skill-registry target codex add handoff research
@@ -450,6 +452,26 @@ skill-registry target codex clear              # 删除独立配置，恢复项�
 `add` 和 `remove` 都至少需要一个技能名称。
 `remove` 只操作独立列表，指定项不在列表中时整次操作报错，不修改配置；移除最后一个技能会保留 `skills: []`。
 `clear` 删除整个 `skills` 字段并保留 Target 的其他配置；已经继承默认列表时再次执行也不会改变配置。
+
+Target 的启停由上层插件或手动注释 / 取消注释整个配置块完成。CLI 不提供 `target enable`、`target disable` 命令，也不导出目标启停 API。主程序负责读取并保留这些注释，不新增启停字段。
+
+停用示例：
+
+```yaml
+skills: [research, handoff]
+
+targets:
+  # codex:
+  #   skills: [research]
+```
+
+- 注释目标仍会被列出，但不参与自动探测和默认兜底；取消注释后恢复原配置。只有明确、完整且唯一的目标注释块会被识别，歧义配置会报错。
+- 目标启停只读取目标块的注释状态，不识别 `enable` / `enabled` 字段，也不提供旧字段校验或迁移。
+- 插件启停只增加或移除目标块的外层注释，保留路径、描述、未知字段及清单中的内部注释。
+- 项目配置保存保留注释：插件暂停的自定义清单和单项技能不会因 CLI 增删其他配置而丢失。全部技能被注释时保留 `skills: []`，避免继承默认清单。
+- 编辑停用 Target 的技能列表或执行 `clear` 都不会启用它。
+- `target list`、`show`、`status` 同时展示启用和停用的目标；全部停用时 `pull` 成功结束且不新增任何链接。
+- 停用只停止后续拉取，已经部署的技能链接仍然保留。
 
 ---
 
