@@ -34,12 +34,15 @@ export function registerStatusCommand(program: Command): void {
             for (const [name, targetConfig] of Object.entries(targets)) {
               const autoMarker = detected.includes(name) ? chalk.magenta(' (auto-detected)') : '';
               console.log(chalk.gray(`  • ${name} → ${targetConfig.path}`) + autoMarker);
+              const source = targetConfig.skills === undefined ? 'project defaults' : 'target override';
+              const skills = targetConfig.skills ?? config.skills;
+              console.log(chalk.gray(`    Skills (${source}): ${skills.join(', ') || '(none)'}`));
             }
           }
           console.log();
 
           // Display skills
-          console.log(chalk.cyan('Skills:'));
+          console.log(chalk.cyan('Skills (project defaults):'));
           if (config.skills.length === 0) {
             console.log(chalk.gray('  (none)'));
           } else {

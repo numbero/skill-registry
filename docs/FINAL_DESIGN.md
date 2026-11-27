@@ -182,9 +182,11 @@ defaults:
 **状态**: ✅ 已确认
 
 **理念**：
-- 项目中所有智能体使用相同的 Skills
+- 项目中所有智能体默认使用相同的 Skills
 - Skills 只需声明，不指定 targets
-- 拉取时全量分发
+- Target 可通过 `targets.<name>.skills` 完整覆盖项目列表
+- 未配置则继承，空列表不拉取，删除字段恢复继承；不引入 Exclude
+- 拉取时按每个 Target 的有效列表分发，仍然只新增链接
 
 **实现**：
 ```yaml

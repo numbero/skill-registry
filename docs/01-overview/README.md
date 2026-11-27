@@ -32,17 +32,17 @@ Skill Router 是一个专业的命令行工具，用于统一管理来自不同�
 ### 2. 项目级 Skill 集合管理
 
 ```
-项目中所有智能体使用相同的 Skill 集合
+项目中所有智能体默认使用相同的 Skill 集合
     ↓
 添加 Skill = 声明需求
     ↓
-拉取 Skill = 分发到所有 Targets
+拉取 Skill = 按各 Target 的有效列表分发
 ```
 
 **核心理念**：
-- 一个项目的所有智能体应该使用相同的 Skills
+- 默认共享项目 Skills，Target 可通过独立列表完整覆盖
 - Skills 只需声明，无需指定 targets
-- 同步时全量分发到所有 targets
+- 未配置 Target 的 `skills` 时继承项目列表，`skills: []` 不拉取任何技能
 
 ---
 

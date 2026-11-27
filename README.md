@@ -21,6 +21,7 @@ Skill Registry 是一个专业的命令行工具，用于统一管理来自 Git 
 - ✅ Group 管理（创建、添加、删除、列表）
 - ✅ Target 管理（全局预定义、自定义）
 - ✅ 项目管理（初始化、配置、拉取）
+- ✅ Target 独立 Skill 列表（覆盖项目默认列表）
 - ✅ 单向增量拉取（只添加，不删除）
 - ✅ 自动 Git 检测
 - ✅ 全局配置管理
@@ -41,7 +42,7 @@ Skill Registry 是一个专业的命令行工具，用于统一管理来自 Git 
 
 - 📦 **集中管理**：统一管理散落在各处的 Skills
 - 🌐 **全局预定义**：预定义所有智能体，项目自动继承
-- 🎯 **项目级管理**：项目中所有智能体使用相同的 Skill 集合
+- 🎯 **项目级管理**：默认共享 Skill 集合，也可为每个 Target 配置独立列表
 - 🔄 **单向增量拉取**：只添加不删除，保护动态创建的 Skills
 - 🏷️ **Skill Groups**：按场景组织和管理 Skills
 - 🏠 **统一管理**：项目和家目录使用同一套机制
@@ -215,6 +216,9 @@ skill update -g [name]          # 更新全局 Skill(s)
 target list                     # 列出项目 Targets
 target add <name>               # 添加 Target 到项目
 target remove <name>            # 从项目移除
+target <name> add <skills...>    # 向 Target 独立列表添加一个或多个技能
+target <name> remove <skills...> # 从 Target 独立列表移除一个或多个技能
+target <name> clear              # 删除独立列表，恢复继承项目 Skills
 
 # 全局级（需要 -g）
 target list -g                  # 列出全局预设
@@ -413,6 +417,39 @@ targets:
   claude-code: {}
   cursor: {}
 ```
+
+Target 未配置 `skills` 时，继承项目顶层的 `skills`。配置 `targets.<name>.skills` 后，使用该列表完整覆盖项目列表：
+
+```yaml
+skills: [drawio, pua]
+
+targets:
+  claude-code: {}          # 继承 [drawio, pua]
+  codex:
+    skills: [handoff]      # 只拉取 handoff，可引用项目列表之外的已注册技能
+  cursor:
+    skills: []            # 不拉取任何技能
+```
+
+- 独立列表不与项目列表合并；项目新增技能不会进入已配置独立列表的 Target。
+- 预设 Target 按字段继承全局定义，因此只写 `skills` 即可，无需重复填写 `path`；自定义 Target 仍需指定路径。
+- 删除 Target 的 `skills` 字段可恢复继承；`skills: null` 等非字符串列表配置会报错。
+- `pull` 仍然只新增链接，缩小列表或设置空列表不会删除以前部署的技能。
+- `skill add/remove/list` 管理项目默认列表；`target list`、`show`、`status` 显示各 Target 的实际拉取列表。
+- 项目级 `skill update` 更新各 Target 实际选择的技能并集，包括仅出现在独立列表中的技能。
+
+也可以通过命令设置已启用的 Target（技能需已注册到全局 registry）：
+
+```bash
+skill-registry target codex add handoff research
+skill-registry target codex remove handoff
+skill-registry target codex clear              # 删除独立配置，恢复项目默认列表
+```
+
+`add` 向已有独立列表追加技能并去重；首次添加时从空的独立列表开始，只包含明确添加的技能。
+`add` 和 `remove` 都至少需要一个技能名称。
+`remove` 只操作独立列表，指定项不在列表中时整次操作报错，不修改配置；移除最后一个技能会保留 `skills: []`。
+`clear` 删除整个 `skills` 字段并保留 Target 的其他配置；已经继承默认列表时再次执行也不会改变配置。
 
 ---
 

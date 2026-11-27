@@ -150,7 +150,7 @@ settings:
 
 ```yaml
 # 项目只声明 Skills
-# 自动使用 global.yaml 中的 settings.default_target
+# 自动探测 Target；未探测到时使用 global.yaml 中的 settings.default_target
 
 skills:
   - drawio
@@ -226,6 +226,43 @@ skills:
 
 ### 字段说明
 
+#### 为 Target 单独配置 Skills
+
+```yaml
+skills: [drawio, pua]
+
+targets:
+  claude-code: {}         # 继承项目列表
+  codex:
+    skills: [handoff]     # 完整覆盖，不与项目列表合并
+  cursor:
+    skills: []           # 不拉取任何技能
+```
+
+独立列表可以引用项目默认列表之外、已注册在全局 registry 中的技能。
+不配置 `skills` 字段时继承项目列表；显式空列表不会回退，`null`、字符串或包含非字符串/空白名称的列表会报错。
+项目默认列表仍需声明，没有共用技能时设置为 `skills: []`。
+独立列表只影响后续新增链接，不会删除已经部署的技能。
+
+命令行设置方式：
+
+```bash
+skill-registry target codex add handoff research
+skill-registry target codex remove handoff research
+skill-registry target codex clear   # 删除独立列表，恢复继承
+```
+
+`add` 增量添加并去重；没有独立列表时从空列表开始，不复制项目默认列表。
+`remove` 仅移除自定义列表中的指定项，移除最后一项后仍保留 `skills: []`。
+添加和移除都至少需要一个技能名称，且先校验所有指定项再保存，校验失败不修改配置。
+没有独立列表时执行 `remove` 会报错；技能已从 registry 注销时仍可从独立列表中移除。
+`clear` 不接受技能参数，只删除 Target 的 `skills` 字段，保留路径和描述等配置；重复执行不会改变配置。
+
+命令作用于项目中已显式配置、自动探测或兜底启用的 Target。
+未启用的预设可先通过 `target add <name>` 添加。
+`skill add/remove/list` 继续管理项目默认列表；查看每个 Target 的实际列表使用 `target list`、`show` 或 `status`。
+项目级 `skill update` 更新各 Target 实际选择的技能并集，包括 Target 专属技能。
+
 #### `targets`（可选）
 
 项目级 Targets 定义。
@@ -235,17 +272,19 @@ skills:
 | `<name>` | string | - | Target 名称（键） |
 | `path` | string | 否 | 自定义路径（不指定则使用全局预定义） |
 | `description` | string | 否 | Target 描述 |
+| `skills` | string[] | 否 | Target 独立技能列表；省略则继承项目列表，`[]` 表示不拉取 |
 
 **继承规则**：
 - 如果不指定 `path`，使用全局预定义
 - 如果指定 `path`，覆盖全局预定义
 - 如果全局不存在，必须指定 `path`
+- 各字段独立继承；只覆盖 `skills` 或 `description` 时仍保留预设路径
 
 ---
 
 #### `skills`（必需）
 
-项目需要的 Skills。
+项目默认的 Skills，供没有独立列表的 Target 使用。
 
 | 字段 | 类型 | 必需 | 说明 |
 |------|------|------|------|
@@ -254,7 +293,7 @@ skills:
 **关键点**：
 - ✅ Skills 只需声明名称
 - ❌ 不支持 `targets` 字段
-- ✅ 所有 Skills 统一分发到所有 Targets
+- ✅ Target 默认继承项目 Skills，可通过 `targets.<name>.skills` 完整覆盖
 
 ---
 
@@ -263,16 +302,13 @@ skills:
 ### Target 解析优先级
 
 ```
-1. 检查项目是否定义了 targets
-   ↓
-┌─────────────────┬─────────────────┐
-│  未定义 targets  │  定义了 targets  │
-├─────────────────┼─────────────────┤
-│                 │                 │
-│  使用全局       │  只使用项目     │
-│  default_target │  声明的 targets │
-│                 │                 │
-└─────────────────┴─────────────────┘
+项目显式 Targets ∪ 自动探测的全局预设 Targets
+    ↓
+同名 Target 的项目字段覆盖全局预设字段
+    ↓
+并集为空时，使用全局 settings.default_target
+    ↓
+每个 Target 使用自己的 skills；未配置时使用项目 skills
 ```
 
 ---

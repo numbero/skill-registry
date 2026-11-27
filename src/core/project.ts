@@ -4,7 +4,7 @@
 
 import path from 'path';
 import fs from 'fs-extra';
-import { ProjectConfig } from '../types';
+import { ProjectConfig, ResolvedTargetConfig } from '../types';
 import {
   loadProjectConfig,
   saveProjectConfig,
@@ -159,6 +159,92 @@ export async function addProjectTarget(
   await saveProjectConfig(config, projectDir);
 }
 
+async function loadProjectWithTarget(
+  targetName: string,
+  projectDir?: string
+): Promise<ProjectConfig> {
+  const config = await loadProjectConfig(projectDir);
+  const { targets } = await getProjectTargetDetails(projectDir);
+
+  if (!targets[targetName]) {
+    throw new Error(`Target '${targetName}' not found in project. Add it with "skill-registry target add ${targetName}" first.`);
+  }
+
+  return config;
+}
+
+/**
+ * Append skills to a target's custom list, starting with an empty custom list.
+ */
+export async function addProjectTargetSkills(
+  targetName: string,
+  skills: string[],
+  projectDir?: string
+): Promise<void> {
+  if (skills.length === 0) {
+    throw new Error('Specify at least one skill to add.');
+  }
+
+  const config = await loadProjectWithTarget(targetName, projectDir);
+  for (const skill of skills) {
+    if (!skillExists(skill)) {
+      throw new Error(`Skill '${skill}' not found in registry.`);
+    }
+  }
+
+  config.targets = config.targets || {};
+  const target = config.targets[targetName] || {};
+  config.targets[targetName] = {
+    ...target,
+    skills: [...new Set([...(target.skills ?? []), ...skills])]
+  };
+
+  await saveProjectConfig(config, projectDir);
+}
+
+/**
+ * Remove skills from a target's custom list, retaining an explicit empty list.
+ */
+export async function removeProjectTargetSkills(
+  targetName: string,
+  skills: string[],
+  projectDir?: string
+): Promise<void> {
+  if (skills.length === 0) {
+    throw new Error('Specify at least one skill to remove.');
+  }
+
+  const config = await loadProjectWithTarget(targetName, projectDir);
+  const customSkills = config.targets?.[targetName]?.skills;
+  if (customSkills === undefined) {
+    throw new Error(`Target '${targetName}' has no custom skill list.`);
+  }
+
+  for (const skill of skills) {
+    if (!customSkills.includes(skill)) {
+      throw new Error(`Skill '${skill}' not in target '${targetName}' custom skill list.`);
+    }
+  }
+
+  const removed = new Set(skills);
+  config.targets![targetName].skills = customSkills.filter(skill => !removed.has(skill));
+  await saveProjectConfig(config, projectDir);
+}
+
+/**
+ * Remove only the custom skill list so the target inherits project skills again.
+ */
+export async function clearProjectTargetSkills(targetName: string, projectDir?: string): Promise<void> {
+  const config = await loadProjectWithTarget(targetName, projectDir);
+  const target = config.targets?.[targetName];
+  if (target?.skills === undefined) {
+    return;
+  }
+
+  delete target.skills;
+  await saveProjectConfig(config, projectDir);
+}
+
 /**
  * Pull skills to targets
  */
@@ -183,21 +269,19 @@ export async function pullProjectSkills(projectDir?: string): Promise<{
     detected
   };
 
-  // Pull each skill to each target
-  for (const skillName of config.skills) {
-    // Get skill path
-    const skillPath = getSkillPath(skillName);
+  // Select skills per target. An explicit empty list disables new pulls.
+  for (const [targetName, targetConfig] of Object.entries(targets)) {
+    const skills = targetConfig.skills ?? config.skills;
+    const baseDir = projectDir || process.cwd();
+    const targetDir = resolvePath(targetConfig.path, baseDir);
 
-    if (!fs.existsSync(skillPath)) {
-      console.warn(`Warning: Skill '${skillName}' not found in registry.`);
-      continue;
-    }
+    for (const skillName of new Set(skills)) {
+      const skillPath = getSkillPath(skillName);
 
-    // Pull to each target
-    for (const [targetName, targetConfig] of Object.entries(targets)) {
-      // Resolve target path
-      const baseDir = projectDir || process.cwd();
-      const targetDir = resolvePath(targetConfig.path, baseDir);
+      if (!fs.existsSync(skillPath)) {
+        console.warn(`Warning: Skill '${skillName}' not found in registry (target '${targetName}').`);
+        continue;
+      }
 
       // Create target directory
       await fs.ensureDir(targetDir);
@@ -225,7 +309,7 @@ export async function pullProjectSkills(projectDir?: string): Promise<{
  */
 export async function getProjectInfo(projectDir?: string): Promise<{
   config: ProjectConfig;
-  targets: Record<string, { path: string; description?: string }>;
+  targets: Record<string, ResolvedTargetConfig>;
   detected: string[];
 }> {
   const config = await loadProjectConfig(projectDir);

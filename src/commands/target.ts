@@ -12,7 +12,47 @@ import { saveProjectConfig } from '../lib/config';
 export function registerTargetCommand(program: Command): void {
   const targetCommand = program
     .command('target')
-    .description('Manage deployment targets');
+    .description('Manage deployment targets and their custom skill lists')
+    .usage('[command] | <name> <add|remove|clear> [skills...]')
+    .argument('[name]', 'Target name')
+    .argument('[action]', 'Custom skill list action: add, remove, or clear')
+    .argument('[skills...]', 'Registered skill names to add or custom skill names to remove')
+    .addHelpText('after', '\nCustom skill lists:\n' +
+      '  target <name> add <skills...>     Append skills (first add starts an independent list)\n' +
+      '  target <name> remove <skills...>  Remove skills (an empty list stays independent)\n' +
+      '  target <name> clear               Remove the custom list and inherit project skills')
+    .action(async (name: string | undefined, action: string | undefined, skills: string[]) => {
+      try {
+        if (!name) {
+          targetCommand.help();
+          return;
+        }
+        if (action !== 'add' && action !== 'remove' && action !== 'clear') {
+          throw new Error(`Use "skill-registry target ${name} <add|remove|clear> [skills...]".`);
+        }
+        if (action === 'clear' && skills.length > 0) {
+          throw new Error('The clear action does not accept skill names.');
+        }
+
+        const projectDir = requireProjectContext(false);
+        if (action === 'add') {
+          await projectCore.addProjectTargetSkills(name, skills, projectDir);
+        } else if (action === 'remove') {
+          await projectCore.removeProjectTargetSkills(name, skills, projectDir);
+        } else {
+          await projectCore.clearProjectTargetSkills(name, projectDir);
+        }
+
+        const message = action === 'clear'
+          ? `Target '${name}' now inherits project skills`
+          : `${action === 'add' ? 'Added' : 'Removed'} skills ${action === 'add' ? 'to' : 'from'} target '${name}': ${[...new Set(skills)].join(', ')}`;
+        console.log(chalk.green(`✓ ${message}`));
+        console.log(chalk.gray('Run "skill-registry pull" to deploy. Existing links are retained.'));
+      } catch (error: any) {
+        console.error(chalk.red(`Error: ${error.message}`));
+        process.exit(1);
+      }
+    });
 
   // target list
   targetCommand
@@ -46,7 +86,7 @@ export function registerTargetCommand(program: Command): void {
 
           console.log(chalk.blue('\nProject Targets:\n'));
 
-          const { targets, detected } = await projectCore.getProjectInfo();
+          const { config: projectConfig, targets, detected } = await projectCore.getProjectInfo();
 
           if (Object.keys(targets).length === 0) {
             console.log(chalk.gray('  No targets configured.\n'));
@@ -59,6 +99,9 @@ export function registerTargetCommand(program: Command): void {
             if (config.description) {
               console.log(chalk.gray(`  ${''.padEnd(20)}  ${config.description}`));
             }
+            const source = config.skills === undefined ? 'project defaults' : 'target override';
+            const skills = config.skills ?? projectConfig.skills;
+            console.log(chalk.gray(`  ${''.padEnd(20)}  Skills (${source}): ${skills.join(', ') || '(none)'}`));
           }
 
           console.log();

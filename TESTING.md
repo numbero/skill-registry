@@ -1,5 +1,14 @@
 # Skill Registry - 本机测试指南
 
+## 自动化测试
+
+```bash
+npm test
+```
+
+先编译 TypeScript，再使用 Node.js 内置测试运行器验证 Target 技能选择、路径继承和实际 CLI 行为。
+测试使用临时目录及隔离的家目录配置，不会修改本机 registry 或部署目录。
+
 ## 快速测试
 
 ### 1. 全局安装（推荐）
@@ -280,6 +289,9 @@ skill update                      # 更新项目 skills
 target list                       # 列出项目 targets
 target add <name>                 # 添加 target 到项目
 target remove <name>              # 从项目移除
+target <name> add <skills...>      # 向独立列表添加技能
+target <name> remove <skills...>   # 从独立列表移除技能，移除最后一项保留空列表
+target <name> clear                # 删除独立列表，恢复项目默认 Skills
 
 group list                        # 列出项目 groups
 group add <group>                 # 添加 group 到项目

@@ -32,7 +32,7 @@ export interface GlobalConfig {
 }
 
 export interface ProjectConfig {
-  targets?: Record<string, TargetConfig>;
+  targets?: Record<string, ProjectTargetConfig>;
   skills: string[];
   groups?: Record<string, { skills?: string[] }>;
 }
@@ -41,6 +41,14 @@ export interface TargetConfig {
   path: string;
   description?: string;
   detect?: string[];
+}
+
+export interface ProjectTargetConfig extends Partial<TargetConfig> {
+  skills?: string[];
+}
+
+export interface ResolvedTargetConfig extends TargetConfig {
+  skills?: string[];
 }
 
 export interface GroupConfig {

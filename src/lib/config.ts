@@ -6,7 +6,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import yaml from 'js-yaml';
 import os from 'os';
-import { GlobalConfig, ProjectConfig, TargetConfig } from '../types';
+import { GlobalConfig, ProjectConfig, ResolvedTargetConfig } from '../types';
 import { clearSkillsPathCache } from './storage';
 import { detectTargets } from './detect';
 
@@ -121,6 +121,20 @@ export function isProjectDir(dir: string): boolean {
   return fs.existsSync(configPath);
 }
 
+function validateProjectTargetSkills(config: ProjectConfig): void {
+  for (const [name, target] of Object.entries(config.targets || {})) {
+    if (target?.skills === undefined) {
+      continue;
+    }
+
+    if (!Array.isArray(target.skills) || target.skills.some(
+      skill => typeof skill !== 'string' || skill.trim().length === 0
+    )) {
+      throw new Error(`targets.${name}.skills must be an array of non-empty skill names.`);
+    }
+  }
+}
+
 /**
  * Load project config
  */
@@ -134,6 +148,8 @@ export async function loadProjectConfig(projectDir?: string): Promise<ProjectCon
   const content = await fs.readFile(configPath, 'utf-8');
   const config = yaml.load(content) as ProjectConfig;
 
+  validateProjectTargetSkills(config);
+
   return config;
 }
 
@@ -141,6 +157,8 @@ export async function loadProjectConfig(projectDir?: string): Promise<ProjectCon
  * Save project config
  */
 export async function saveProjectConfig(config: ProjectConfig, projectDir?: string): Promise<void> {
+  validateProjectTargetSkills(config);
+
   const configPath = getProjectConfigPath(projectDir);
 
   // Ensure directory exists
@@ -178,12 +196,12 @@ export async function initProjectConfig(projectDir?: string): Promise<void> {
  * Get project targets with detection details.
  *
  * Resolution order (union semantics):
- * 1. Explicit targets from project config.yaml (win on name conflicts)
+ * 1. Explicit targets from project config.yaml (override preset fields)
  * 2. Auto-detected global preset targets (marker dirs present in project root)
  * 3. Fallback to global default_target when the union is empty
  */
 export async function getProjectTargetDetails(projectDir?: string): Promise<{
-  targets: Record<string, TargetConfig>;
+  targets: Record<string, ResolvedTargetConfig>;
   detected: string[];
 }> {
   // Load global config
@@ -203,8 +221,15 @@ export async function getProjectTargetDetails(projectDir?: string): Promise<{
   // Auto-detect matching global preset targets
   const detectedConfigs = detectTargets(baseDir, globalConfig.defaults.targets);
 
-  // Union: explicit config wins on conflicts
-  const targets: Record<string, TargetConfig> = { ...detectedConfigs, ...explicit };
+  // Explicit targets inherit preset fields even when the preset was not detected.
+  const targets: Record<string, ResolvedTargetConfig> = { ...detectedConfigs };
+  for (const [name, override] of Object.entries(explicit)) {
+    const target = { ...globalConfig.defaults.targets[name], ...override };
+    if (typeof target.path !== 'string' || target.path.trim().length === 0) {
+      throw new Error(`Target '${name}' has no path. Set targets.${name}.path or add a global preset.`);
+    }
+    targets[name] = { ...target, path: target.path };
+  }
   const detected = Object.keys(detectedConfigs).filter(name => !explicit[name]);
 
   if (Object.keys(targets).length === 0) {
@@ -225,7 +250,7 @@ export async function getProjectTargetDetails(projectDir?: string): Promise<{
 /**
  * Get project targets (explicit config ∪ auto-detected presets)
  */
-export async function getProjectTargets(projectDir?: string): Promise<Record<string, TargetConfig>> {
+export async function getProjectTargets(projectDir?: string): Promise<Record<string, ResolvedTargetConfig>> {
   const { targets } = await getProjectTargetDetails(projectDir);
   return targets;
 }

@@ -11,11 +11,12 @@ Skill Registry is a CLI tool (`skill-registry`, package name `skill-registry`) w
 ```bash
 npm run build      # tsc → dist/ (must rebuild before testing CLI changes)
 npm run dev        # tsc --watch
+npm test           # build, then run Node.js integration tests in isolated temp directories
 npm link           # global install for manual testing (see TESTING.md for the full test playbook)
 node dist/cli.js   # run the CLI directly without linking
 ```
 
-There is **no test framework and no linter configured** — `npm test` and `npm lint` intentionally exit with an error. Verification is manual via `TESTING.md` workflows.
+Tests use Node.js's built-in test runner (`tests/*.test.cjs`) with isolated temporary config and registry directories. There is **no linter configured** — `npm lint` intentionally exits with an error. Manual workflows are also documented in `TESTING.md`.
 
 TypeScript is maximally strict: `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns` are on — unused variables fail the build.
 
@@ -36,7 +37,8 @@ Dependencies flow one direction: `commands → core → lib`. Commands never tou
 ### Key data model
 
 - **Global registry** at `~/.skill-registry/`: `global.yaml` (default targets, groups, settings, optional custom `registry.path`) plus `skills/<name>/` — one directory per skill, name is unique, must contain `SKILL.md`.
-- **Project config** at `<project>/.skill-registry/config.yaml`: list of skill names + optional target overrides. A project is any dir with this file (`isProjectDir`); the home dir is treated as just another project.
+- **Project config** at `<project>/.skill-registry/config.yaml`: default skill names + optional target overrides. `targets.<name>.skills` fully replaces the project list; omitted means inherit, `[]` means no new pulls. Target fields inherit global presets independently, so a skills-only override does not need a path. A project is any dir with this file (`isProjectDir`); the home dir is treated as just another project.
+- **Target skill commands**: `target <name> add <skills...>` appends to the custom list (first add starts empty); `target <name> remove <skills...>` removes only custom entries and retains `[]` after the last removal; `target <name> clear` deletes the override to inherit project skills. Existing `target add/remove <name>` commands manage target membership.
 - **Targets** are deploy destinations (e.g. `claude-code` → `.claude/skills`). Global defaults live in `getDefaultGlobalConfig()` in `src/lib/config.ts` — new preset targets go there.
 - **Target auto-detection**: at pull time, `getProjectTargetDetails()` (config.ts) unions the project's explicit `config.yaml` targets with global presets detected by `detectTargets()` (`src/lib/detect.ts`). The detection marker is derived from the target path's **first segment** (`.cursor/rules` → `.cursor/`) and matches when that directory exists in the project root — there is no separate detect config. Targets with `~/` or absolute paths (e.g. `claude-code-home`) are never auto-detected. Explicit config wins on name conflicts; if the union is empty it falls back to `settings.default_target`.
 - **Pull is one-directional and incremental**: `pullProjectSkills()` creates symlinks from registry cache to each target dir and skips anything already present — it never deletes, to protect dynamically created files.
@@ -48,7 +50,7 @@ Dependencies flow one direction: `commands → core → lib`. Commands never tou
 - `getGlobalConfigPath()` is defined in **both** `storage.ts` and `config.ts` — keep them in sync or consolidate when editing.
 - `getSkillInfo()` returns `null` for any directory without `SKILL.md`; this is how listing filters non-skills out of the registry.
 - Skill metadata (name, description, source, version, branch) is always re-read from `SKILL.md` frontmatter and the `.git/` dir at query time — there is no metadata file to update on write.
-- `dist/` is committed; rebuild after source changes so the linked `bin/skill-registry` reflects them.
+- `dist/` is generated and ignored; rebuild after source changes so the linked `bin/skill-registry` reflects them.
 
 ## Documentation
 

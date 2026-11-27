@@ -93,7 +93,8 @@ export function registerSkillCommand(program: Command): void {
 
           console.log(chalk.green(`✓ Removed skill '${skillName}' from project configuration`));
           console.log(chalk.yellow('Note: The skill links remain in target directories.'));
-          console.log(chalk.gray('      Next pull will not create new links for this skill.'));
+          console.log(chalk.gray('      Targets inheriting project skills will no longer pull it.'));
+          console.log(chalk.gray('      Target skill overrides are unaffected.'));
           console.log();
         }
 
@@ -237,15 +238,26 @@ export function registerSkillCommand(program: Command): void {
 
           console.log(chalk.blue('\nUpdating project skills...\n'));
 
-          // Get project skills and update each
-          const { config } = await projectCore.getProjectInfo();
+          // Update the union of skills actually selected by project targets.
+          const { config, targets } = await projectCore.getProjectInfo();
+          const skills = new Set(Object.values(targets).flatMap(target => target.skills ?? config.skills));
 
-          if (config.skills.length === 0) {
+          if (skills.size === 0) {
             console.log(chalk.gray('  No skills to update.\n'));
             return;
           }
 
-          const result = await skillCore.updateSkill();
+          const result = {
+            updated: [] as string[],
+            skipped: [] as string[],
+            failed: [] as { name: string; error: string }[]
+          };
+          for (const skill of skills) {
+            const updated = await skillCore.updateSkill(skill);
+            result.updated.push(...updated.updated);
+            result.skipped.push(...updated.skipped);
+            result.failed.push(...updated.failed);
+          }
 
           // Display updated
           if (result.updated.length > 0) {

@@ -10,13 +10,13 @@
 
 **决策内容**：
 - 一个 Skill 可以同时同步到多个 Target
-- 项目定义的 Targets 决定同步目标
-- 同步时将所有 Skills 分发到所有 Targets
+- 项目显式 Targets 与自动探测结果共同决定同步目标
+- 同步时按各 Target 的有效 Skill 列表分发
 
 **理由**：
 - 支持多智能体协作场景
 - 一个项目可能同时使用多个 AI Agent
-- 需要保证所有智能体使用相同的 Skill 集合
+- 默认共享 Skill 集合，允许 Target 声明专属列表
 
 **实现方式**：
 ```yaml
@@ -32,8 +32,8 @@ skills:
 ```
 
 **同步行为**：
-- 每个 Skill 都分发到所有 Targets
-- 所有智能体使用相同的 Skills
+- 未配置独立列表时，每个 Skill 都分发到所有 Targets
+- 配置独立列表的 Target 仅拉取列表中的 Skills
 
 ---
 
@@ -68,8 +68,8 @@ settings:
 ```
 
 **继承规则**：
-- 项目未定义 targets → 使用 default_target
-- 项目定义 targets → 只使用声明的
+- 最终 Targets = 项目显式配置 ∪ 自动探测结果
+- 项目配置按字段覆盖同名预设；并集为空时使用 default_target
 
 ---
 
@@ -78,13 +78,14 @@ settings:
 **状态**: ✅ 已确认
 
 **决策内容**：
-- 项目中所有智能体使用相同的 Skill 集合
+- 项目中所有智能体默认使用相同的 Skill 集合
+- Target 可通过 `targets.<name>.skills` 完整覆盖项目列表
 - Skills 只需声明，无需指定 targets
 - 添加 Skill = 声明需求
-- 拉取操作 = 分发到所有 Targets
+- 拉取操作 = 按每个 Target 的有效列表分发
 
 **理由**：
-- 保证所有智能体使用一致的 Skills
+- 默认共享 Skills，同时允许智能体使用专属技能
 - 简化配置，避免每个 Skill 单独配置
 - 符合项目级管理理念
 
@@ -95,12 +96,21 @@ skills:
   - drawio
   - pua
   - theme-factory
+
+targets:
+  claude-code: {}
+  codex:
+    skills: [handoff]
+  cursor:
+    skills: []
 ```
 
 **关键点**：
 - ❌ 不支持每个 Skill 单独指定 targets
 - ✅ Skills 只是声明，无 targets 字段
-- ✅ 同步时全量分发
+- ✅ 未配置独立列表时继承项目 Skills
+- ✅ 独立列表完整替换，空列表不回退；删除字段恢复继承
+- ✅ 只支持独立列表，不引入 Exclude；pull 仍不删除旧链接
 
 ---
 
@@ -280,7 +290,7 @@ skill-registry project group add web-dev
 
 **理由**：
 - 项目配置文件已在项目目录，无需声明名称
-- Skills 统一分发，无需单独指定 targets
+- Skills 默认统一分发，差异通过 Target 独立列表声明
 - 使用全局预定义，简化配置
 
 **最终配置格式**：
@@ -309,8 +319,8 @@ skills:
    - 项目自动继承，灵活定制
 
 2. **项目级 Skill 管理**
-   - 所有智能体使用相同 Skills
-   - Skills 统一分发
+   - 所有智能体默认共享项目 Skills
+   - Target 独立列表完整覆盖项目列表
 
 3. **单向增量拉取**
    - 只添加，不删除
@@ -428,8 +438,8 @@ skill-registry skill add <source>
    - 项目自动继承，灵活定制
 
 2. **项目级 Skill 管理**
-   - 所有智能体使用相同 Skills
-   - Skills 统一分发
+   - 所有智能体默认共享项目 Skills
+   - Target 独立列表完整覆盖项目列表
 
 3. **单向增量拉取**
    - 只添加，不删除
