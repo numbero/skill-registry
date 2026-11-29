@@ -25,6 +25,7 @@ coverage/
 # Skill Registry - Local config and data
 .claude/
 .skill-registry/
+docs/inventory/
 
 # Claude Code settings
 .claude/

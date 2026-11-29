@@ -440,6 +440,19 @@ targets:
 - `skill add/remove/list` 管理项目默认列表；`target list`、`show`、`status` 显示各 Target 的实际拉取列表。
 - 项目级 `skill update` 更新各 Target 实际选择的技能并集，包括仅出现在独立列表中的技能。
 
+Target 可通过 `aliases` 保留原有的入口目录名，键仍是中央 Registry ID。CLI 和 uTools 插件使用相同映射；例如中央 `aihot` 在 WorkBuddy 中继续使用 `AI HOT`：
+
+```yaml
+targets:
+  workbuddy:
+    path: ~/.workbuddy/skills
+    skills: [aihot]
+    aliases:
+      aihot: AI HOT
+```
+
+别名只允许单个目录名，拒绝路径跳转和同一目标内的重复入口名。`pull` 还会在创建任何目录或链接前，解析绝对／相对路径与已有父目录软链，检查所有目标的最终入口：不同 Skill 争用同一位置时报错，入口名的大小写和 Unicode 等价形式也会检查；同一 Skill 可以由多个目标共享同一入口。已有实体、其他软链及失效软链均保留；`pull` 不执行首次目录接管。
+
 也可以通过命令设置工作区 Target 的技能列表，包括已停用的 Target（技能需已注册到全局 registry）：
 
 ```bash

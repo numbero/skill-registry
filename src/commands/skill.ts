@@ -44,7 +44,7 @@ export function registerSkillCommand(program: Command): void {
 
           console.log();
           console.log(chalk.blue('Available actions:'));
-          console.log(chalk.gray(`  • Add to project: skill-registry skill add ${skillInfo.name}`));
+          console.log(chalk.gray(`  • Add to project: skill-registry skill add ${skillInfo.id}`));
           console.log();
 
         } else {
@@ -123,11 +123,12 @@ export function registerSkillCommand(program: Command): void {
           }
 
           // Sort by name
-          skills.sort((a, b) => a.name.localeCompare(b.name));
+          skills.sort((a, b) => a.id.localeCompare(b.id));
 
           // Display skills
           // Calculate column widths based on actual content
-          const nameWidth = Math.max(...skills.map(s => s.name.length)) + 2;
+          const label = (skill: typeof skills[number]) => skill.id === skill.name ? skill.id : `${skill.id} (${skill.name})`;
+          const nameWidth = Math.max(...skills.map(s => label(s).length)) + 2;
           const sourceWidth = Math.max(
             ...skills
               .filter(s => s.is_git && s.source)
@@ -136,7 +137,7 @@ export function registerSkillCommand(program: Command): void {
           ) + 2;
 
           for (const skill of skills) {
-            const name = skill.name.padEnd(nameWidth);
+            const name = label(skill).padEnd(nameWidth);
             const type = skill.is_git ? 'git  ' : 'local';
             const source = skill.is_git && skill.source
               ? skill.source.replace(/.*github\.com\//, '').padEnd(sourceWidth)

@@ -177,7 +177,8 @@ export class ProjectDocument {
       }
       if (!state.enabled) raw = comment(raw, ['targets', id]);
     }
-    if (document(raw).get('targets') === null) {
+    const targetNode = document(raw).get('targets', true);
+    if (isScalar(targetNode) && targetNode.value === null) {
       const t = region(raw, ['targets']);
       if (t) { t.lines[t.start] = t.lines[t.start].replace(/:(\s*(?:#.*)?)$/, ': {}$1'); raw = t.lines.join('\n'); }
     }

@@ -16,6 +16,7 @@ import { getSkillPath, skillExists } from '../lib/storage';
 import { resolvePath } from '../lib/utils';
 import { getProjectConfigPath } from '../lib/config';
 import { ProjectDocument } from '../lib/project-yaml';
+import { assertNoTargetEntryConflicts, targetSkillEntries } from '../lib/skill-links';
 
 /**
  * Initialize project
@@ -268,13 +269,16 @@ export async function pullProjectSkills(projectDir?: string): Promise<{
     disabled: Object.keys(disabled)
   };
 
-  // Select skills per target. An explicit empty list disables new pulls.
-  for (const [targetName, targetConfig] of Object.entries(targets)) {
-    const skills = targetConfig.skills ?? config.skills;
-    const baseDir = projectDir || process.cwd();
-    const targetDir = resolvePath(targetConfig.path, baseDir);
-
-    for (const skillName of new Set(skills)) {
+  // Resolve every name before creating anything, including alias collisions.
+  const baseDir = projectDir || process.cwd();
+  const deployments = Object.entries(targets).map(([targetName, targetConfig]) => ({
+    targetName,
+    targetDir: resolvePath(targetConfig.path, baseDir),
+    entries: targetSkillEntries(targetConfig.skills ?? config.skills, targetConfig.aliases)
+  }));
+  await assertNoTargetEntryConflicts(deployments);
+  for (const { targetName, targetDir, entries } of deployments) {
+    for (const { skill: skillName, entryName } of entries) {
       const skillPath = getSkillPath(skillName);
 
       if (!fs.existsSync(skillPath)) {
@@ -286,10 +290,14 @@ export async function pullProjectSkills(projectDir?: string): Promise<{
       await fs.ensureDir(targetDir);
 
       // Create link path
-      const linkPath = path.join(targetDir, skillName);
+      const linkPath = path.join(targetDir, entryName);
 
       // Check if already exists (single-direction pull)
-      if (fs.existsSync(linkPath)) {
+      const existing = await fs.lstat(linkPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (existing) {
         result.skipped.push(`${skillName} → ${targetName}`);
         continue;
       }

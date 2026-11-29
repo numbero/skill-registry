@@ -3,6 +3,7 @@
  */
 
 export interface SkillInfo {
+  id: string;
   name: string;
   description: string;
   cached_path: string;
@@ -41,6 +42,7 @@ export interface TargetConfig {
   path: string;
   description?: string;
   detect?: string[];
+  aliases?: Record<string, string>;
 }
 
 export interface ProjectTargetConfig extends Partial<TargetConfig> {

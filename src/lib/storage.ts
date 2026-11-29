@@ -139,6 +139,7 @@ export async function getSkillInfo(skillDir: string): Promise<SkillInfo | null> 
   const stats = await fs.stat(skillDir);
 
   return {
+    id: path.basename(skillDir),
     name: frontmatter.name || path.basename(skillDir),
     description: frontmatter.description || '',
     cached_path: skillDir,

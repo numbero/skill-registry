@@ -78,6 +78,132 @@ function cli(projectDir, ...args) {
   });
 }
 
+test('target aliases retain the original entry name across pulls and list edits', async () => {
+  await fs.outputFile(path.join(getSkillPath('aihot'), 'SKILL.md'), '---\nname: aihot\n---\n');
+  const dir = await project({ skills: [], targets: { workbuddy: { path: '.workbuddy/skills', skills: ['aihot'], aliases: { aihot: 'AI HOT' } } } });
+  assert.deepEqual((await pullProjectSkills(dir)).pulled, ['aihot → workbuddy']);
+  const entry = path.join(dir, '.workbuddy/skills/AI HOT');
+  assert.equal(await fs.realpath(entry), await fs.realpath(getSkillPath('aihot')));
+  assert.equal(await fs.pathExists(path.join(dir, '.workbuddy/skills/aihot')), false);
+  await addProjectTargetSkills('workbuddy', ['review'], dir);
+  assert.deepEqual((await loadProjectConfig(dir)).targets.workbuddy.aliases, { aihot: 'AI HOT' });
+  const again = await pullProjectSkills(dir);
+  assert.deepEqual(again.skipped, ['aihot → workbuddy']);
+  assert.deepEqual(again.pulled, ['review → workbuddy']);
+});
+
+test('unsafe or colliding aliases fail before any target is written', async () => {
+  for (const aliases of [{ review: '../escape' }, { review: '/absolute' }, { review: 'bad\\entry' }, { review: 'SAME', shared: 'same' }]) {
+    const dir = await project({ skills: [], targets: {
+      first: { path: 'first', skills: ['shared'] },
+      second: { path: 'second', skills: ['review', 'shared'], aliases }
+    } });
+    await assert.rejects(pullProjectSkills(dir), /alias|entry/);
+    assert.equal(await fs.pathExists(path.join(dir, 'first')), false);
+    assert.equal(await fs.pathExists(path.join(dir, 'second')), false);
+  }
+});
+
+test('cross-target entry collisions fail before writing any target', async () => {
+  for (const [firstEntry, secondEntry, useSecondAlias] of [
+    ['same-entry', 'same-entry', true],
+    ['SAME', 'same', true],
+    ['caf\u00e9', 'cafe\u0301', true],
+    ['shared', 'shared', false]
+  ]) {
+    const dir = await project({ skills: [] });
+    await saveProjectConfig({ skills: [], targets: {
+      unrelated: { path: 'untouched', skills: ['codex-only'] },
+      first: { path: 'output/skills', skills: ['review'], aliases: { review: firstEntry } },
+      second: {
+        path: path.resolve(dir, 'output', '..', 'output', 'skills'), skills: ['shared'],
+        ...(useSecondAlias ? { aliases: { shared: secondEntry } } : {})
+      }
+    } }, dir);
+    await assert.rejects(pullProjectSkills(dir), /Target entry conflict.*first.*second/);
+    assert.equal(await fs.pathExists(path.join(dir, 'untouched')), false);
+    assert.equal(await fs.pathExists(path.join(dir, 'output')), false);
+  }
+});
+
+test('cross-target collisions resolve symlinked parents before creating missing directories', async () => {
+  const dir = await project({ skills: [] });
+  const real = path.join(dir, 'real');
+  await fs.ensureDir(real);
+  await fs.symlink(real, path.join(dir, 'alias'), 'dir');
+  await saveProjectConfig({ skills: [], targets: {
+    unrelated: { path: 'untouched', skills: ['codex-only'] },
+    first: { path: 'real/new/skills', skills: ['review'], aliases: { review: 'same' } },
+    second: { path: 'alias/new/skills', skills: ['shared'], aliases: { shared: 'same' } }
+  } }, dir);
+  await assert.rejects(pullProjectSkills(dir), /Target entry conflict.*first.*second/);
+  assert.equal(await fs.pathExists(path.join(dir, 'untouched')), false);
+  assert.deepEqual(await fs.readdir(real), []);
+  assert.equal((await fs.lstat(path.join(dir, 'alias'))).isSymbolicLink(), true);
+});
+
+test('the same skill may share one entry across multiple targets', async () => {
+  const dir = await project({ skills: [], targets: {
+    first: { path: 'output/skills', skills: ['review'], aliases: { review: 'same' } },
+    second: { path: 'output/skills', skills: ['review'], aliases: { review: 'same' } }
+  } });
+  const result = await pullProjectSkills(dir);
+  assert.deepEqual(result.pulled, ['review → first']);
+  assert.deepEqual(result.skipped, ['review → second']);
+  assert.equal(await fs.realpath(path.join(dir, 'output/skills/same')), await fs.realpath(getSkillPath('review')));
+});
+
+test('different skills may reuse an entry name in separate target directories', async () => {
+  const dir = await project({ skills: [], targets: {
+    first: { path: 'one/skills', skills: ['review'], aliases: { review: 'same' } },
+    second: { path: 'two/skills', skills: ['shared'], aliases: { shared: 'same' } }
+  } });
+  assert.deepEqual((await pullProjectSkills(dir)).pulled, ['review → first', 'shared → second']);
+  assert.equal(await fs.realpath(path.join(dir, 'one/skills/same')), await fs.realpath(getSkillPath('review')));
+  assert.equal(await fs.realpath(path.join(dir, 'two/skills/same')), await fs.realpath(getSkillPath('shared')));
+});
+
+test('an empty target list does not inspect or create its deployment path', async () => {
+  const dir = await project({ skills: [] });
+  await fs.writeFile(path.join(dir, 'file-not-directory'), 'keep');
+  await saveProjectConfig({ skills: [], targets: {
+    empty: { path: 'file-not-directory/skills', skills: [] }
+  } }, dir);
+  assert.deepEqual((await pullProjectSkills(dir)).pulled, []);
+  assert.equal(await fs.readFile(path.join(dir, 'file-not-directory'), 'utf8'), 'keep');
+});
+
+test('comment-only targets serialize as an explicit empty mapping', () => {
+  const doc = new ProjectDocument('skills: []\n');
+  doc.setTarget('codex', {}, { enabled: false });
+  const raw = doc.toString();
+  assert.deepEqual(yaml.load(raw), { skills: [], targets: {} });
+  assert.match(raw, /targets: \{\}/);
+  assert.match(raw, /# codex: \{\}/);
+  assert.equal(new ProjectDocument(raw).states.codex.enabled, false);
+});
+
+test('pull preserves a dangling user link at an aliased destination', async () => {
+  const dir = await project({ skills: [], targets: { codex: { skills: ['review'], aliases: { review: 'original-name' } } } });
+  const entry = path.join(dir, '.codex/skills/original-name');
+  await fs.ensureDir(path.dirname(entry));
+  await fs.symlink('missing-original', entry);
+  assert.deepEqual((await pullProjectSkills(dir)).skipped, ['review → codex']);
+  assert.equal(await fs.readlink(entry), 'missing-original');
+});
+
+test('registry IDs remain addressable when the display name differs', async () => {
+  await fs.outputFile(path.join(getSkillPath('yuque-pdf-to-obsidian'), 'SKILL.md'), '---\nname: 语雀PDF转Obsidian\n---\n');
+  const { getSkillByName } = require('../dist/lib/storage');
+  const info = await getSkillByName('yuque-pdf-to-obsidian');
+  assert.equal(info.id, 'yuque-pdf-to-obsidian');
+  assert.equal(info.name, '语雀PDF转Obsidian');
+  const dir = await project({ skills: [] });
+  const listed = cli(dir, 'skill', 'list', '-g');
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /yuque-pdf-to-obsidian \(语雀PDF转Obsidian\)/);
+});
+
 test('legacy configuration inherits project skills through the default target', async () => {
   const dir = await project({ skills: ['shared', 'review'] });
   const result = await pullProjectSkills(dir);
