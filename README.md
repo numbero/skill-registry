@@ -221,6 +221,10 @@ target remove <name>            # 删除项目显式配置，仍可能被自动�
 target <name> add <skills...>    # 向 Target 独立列表添加一个或多个技能
 target <name> remove <skills...> # 从 Target 独立列表移除一个或多个技能
 target <name> clear              # 删除独立列表，恢复继承项目 Skills
+target <name> alias set <skill> <entry> # 设置或更新入口别名，含空格时加引号
+target <name> alias remove <skill>      # 删除别名，恢复使用 Registry ID
+target <name> alias list                # 列出有效别名及配置来源
+target <name> alias get <skill>         # 查询别名，未配置时显示 Registry ID
 
 # 全局级（需要 -g）
 target list -g                  # 列出全局预设
@@ -452,6 +456,22 @@ targets:
 ```
 
 别名只允许单个目录名，拒绝路径跳转和同一目标内的重复入口名。`pull` 还会在创建任何目录或链接前，解析绝对／相对路径与已有父目录软链，检查所有目标的最终入口：不同 Skill 争用同一位置时报错，入口名的大小写和 Unicode 等价形式也会检查；同一 Skill 可以由多个目标共享同一入口。已有实体、其他软链及失效软链均保留；`pull` 不执行首次目录接管。
+
+通过以下命令管理工作区 Target 的别名（不支持 `-g`）：
+
+```bash
+skill-registry target workbuddy alias set aihot "AI HOT"
+skill-registry target workbuddy alias list
+skill-registry target workbuddy alias get aihot
+skill-registry target workbuddy alias remove aihot
+```
+
+- Target 必须已在工作区中显式配置、自动探测、作为默认目标兜底，或以注释保留；仅有全局预设时需先 `target add <name>`。
+- `set` 设置或更新映射，Skill 需已注册；允许为尚未选入清单的 Skill 预设别名。设置相同的有效映射不改写文件。
+- `remove` 删除映射，不删除 Skill；未配置时会报错且不修改文件。中央源已删除的旧映射仍可查询或删除。`get` 在没有映射时返回 Registry ID。
+- 未配置本地 `aliases` 时，整个映射继承自全局预设。首次修改会复制有效映射，保留其他别名；删除最后一条后保留 `aliases: {}`，避免重新继承全局别名。`list` 和 `get` 展示配置来源，且不会写入配置。
+- 写入前检查有效清单内的重复入口及启用目标之间的最终路径冲突；失败时不保存。修改保留目标启停状态、暂停的自定义清单、单项技能注释和其他字段。
+- 命令仅保存工作区配置，不改变路径或技能清单，也不创建目录、移动或删除已有链接。随后运行 `skill-registry pull` 部署新入口，旧入口仍保留。
 
 也可以通过命令设置工作区 Target 的技能列表，包括已停用的 Target（技能需已注册到全局 registry）：
 

@@ -6,8 +6,10 @@
 npm test
 ```
 
-先编译 TypeScript，再使用 Node.js 内置测试运行器验证 Target 技能选择、持久启停、路径继承和实际 CLI 行为。
+先编译 TypeScript，再使用 Node.js 内置测试运行器验证 Target 技能选择、注释启停、路径继承、别名管理和实际 CLI 行为。
 测试使用临时目录及隔离的家目录配置，不会修改本机 registry 或部署目录。
+
+`tests/target-alias.test.cjs` 覆盖别名设置、删除、查询、全局映射继承及空映射覆盖，验证重复设置不改写文件、编辑不丢失各层注释、冲突失败不保存，以及在子目录调用真实 CLI 后单独 `pull` 部署且保留旧入口。
 
 ## 快速测试
 
@@ -292,6 +294,10 @@ target remove <name>              # 从项目移除
 target <name> add <skills...>      # 向独立列表添加技能
 target <name> remove <skills...>   # 从独立列表移除技能，移除最后一项保留空列表
 target <name> clear                # 删除独立列表，恢复项目默认 Skills
+target <name> alias set <skill> <entry> # 设置或更新入口别名
+target <name> alias remove <skill>      # 删除入口别名
+target <name> alias list                # 列出有效映射及来源
+target <name> alias get <skill>         # 查询单项映射或默认 Registry ID
 
 group list                        # 列出项目 groups
 group add <group>                 # 添加 group 到项目

@@ -28,4 +28,5 @@ export * from './lib/config';
 export * from './core/skill';
 export * from './core/group';
 export * from './core/target';
+export * from './core/target-alias';
 export * from './core/project';

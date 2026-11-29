@@ -6,28 +6,66 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import * as targetCore from '../core/target';
 import * as projectCore from '../core/project';
+import * as aliasCore from '../core/target-alias';
 import { requireProjectContext } from '../lib/context';
 
 export function registerTargetCommand(program: Command): void {
   const targetCommand = program
     .command('target')
-    .description('Manage deployment targets and their custom skill lists')
-    .usage('[command] | <name> <add|remove|clear> [skills...]')
+    .description('Manage deployment targets, custom skill lists and aliases')
+    .usage('[command] | <name> <add|remove|clear|alias> [args...]')
     .argument('[name]', 'Target name')
-    .argument('[action]', 'Custom skill list action: add, remove, or clear')
-    .argument('[skills...]', 'Registered skill names to add or custom skill names to remove')
+    .argument('[action]', 'Target action: add, remove, clear, or alias')
+    .argument('[args...]', 'Skill names, or alias <set|remove|list|get> arguments')
     .addHelpText('after', '\nCustom skill lists:\n' +
       '  target <name> add <skills...>     Append skills (first add starts an independent list)\n' +
       '  target <name> remove <skills...>  Remove skills (an empty list stays independent)\n' +
-      '  target <name> clear               Remove the custom list and inherit project skills')
+      '  target <name> clear               Remove the custom list and inherit project skills\n' +
+      '\nWorkspace target aliases:\n' +
+      '  target <name> alias set <skill> <entry>  Set or replace an entry name (quote spaces)\n' +
+      '  target <name> alias remove <skill>       Remove a mapping; use the registry ID\n' +
+      '  target <name> alias list                 List effective mappings and their source\n' +
+      '  target <name> alias get <skill>           Show a mapping or the default entry name\n' +
+      '\nAlias edits only save workspace configuration. Run pull separately; old links are retained.')
     .action(async (name: string | undefined, action: string | undefined, skills: string[]) => {
       try {
         if (!name) {
           targetCommand.help();
           return;
         }
+        if (action === 'alias') {
+          const [operation, skill, entry] = skills;
+          const count = operation === 'set' ? 3 : operation === 'get' || operation === 'remove' ? 2 : operation === 'list' ? 1 : 0;
+          if (!count || skills.length !== count) {
+            throw new Error(`Use "skill-registry target ${name} alias <set <skill> <entry>|remove <skill>|list|get <skill>>". Quote entry names containing spaces.`);
+          }
+          const projectDir = requireProjectContext(false);
+          if (operation === 'set') {
+            const changed = await aliasCore.setProjectTargetAlias(name, skill, entry, projectDir);
+            console.log(chalk.green(`✓ ${changed ? 'Set alias' : 'Alias unchanged'} for target '${name}': ${skill} → ${entry}`));
+          } else if (operation === 'remove') {
+            await aliasCore.removeProjectTargetAlias(name, skill, projectDir);
+            console.log(chalk.green(`✓ Removed alias for target '${name}': ${skill}. Entry name: ${skill}`));
+          } else if (operation === 'get') {
+            const alias = await aliasCore.getProjectTargetAlias(name, skill, projectDir);
+            console.log(alias.configured
+              ? `${chalk.cyan(alias.skill)} → ${alias.entryName} ${chalk.gray(`(${alias.source})`)}`
+              : chalk.gray(`No alias for '${skill}'. Entry name: ${alias.entryName} (registry ID).`));
+            return;
+          } else {
+            const info = await aliasCore.getProjectTargetAliases(name, projectDir);
+            console.log(chalk.blue(`\nTarget Aliases: ${name} (${info.enabled ? 'enabled' : 'disabled'})\n`));
+            const ids = Object.keys(info.aliases).sort((a, b) => a.localeCompare(b));
+            if (!ids.length) console.log(chalk.gray('  No aliases configured.'));
+            const width = Math.max(0, ...ids.map(id => id.length));
+            for (const id of ids) console.log(`  ${chalk.cyan(id.padEnd(width))} → ${info.aliases[id]} ${chalk.gray(`(${info.source})`)}`);
+            return;
+          }
+          console.log(chalk.gray('Run "skill-registry pull" to deploy. Existing links are retained.'));
+          return;
+        }
         if (action !== 'add' && action !== 'remove' && action !== 'clear') {
-          throw new Error(`Use "skill-registry target ${name} <add|remove|clear> [skills...]".`);
+          throw new Error(`Use "skill-registry target ${name} <add|remove|clear|alias> [args...]".`);
         }
         if (action === 'clear' && skills.length > 0) {
           throw new Error('The clear action does not accept skill names.');
